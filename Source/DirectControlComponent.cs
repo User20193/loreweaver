@@ -14,11 +14,18 @@ namespace Loreweaver
         {
         }
 
+        private bool wasDraftedBeforePossession;
+
         public void Possess(Pawn pawn)
         {
             if (pawn != null && pawn.Map == map)
             {
                 PossessedPawn = pawn;
+                if (pawn.drafter != null)
+                {
+                    wasDraftedBeforePossession = pawn.Drafted;
+                    pawn.drafter.Drafted = true;
+                }
                 Messages.Message($"[Loreweaver] Possessed {pawn.Name.ToStringShort}", MessageTypeDefOf.PositiveEvent, false);
             }
         }
@@ -27,6 +34,11 @@ namespace Loreweaver
         {
             if (PossessedPawn != null)
             {
+                if (PossessedPawn.drafter != null && !wasDraftedBeforePossession)
+                {
+                    PossessedPawn.drafter.Drafted = false;
+                }
+                PossessedPawn.jobs?.EndCurrentJob(JobCondition.InterruptForced);
                 Messages.Message($"[Loreweaver] Released {PossessedPawn.Name.ToStringShort}", MessageTypeDefOf.NeutralEvent, false);
                 PossessedPawn = null;
             }
@@ -50,55 +62,58 @@ namespace Loreweaver
             }
 
             HandleInputAndMovement();
-            CenterCamera();
         }
 
         private void HandleInputAndMovement()
         {
-            IntVec3 targetCell = PossessedPawn.Position;
-            bool moved = false;
+            int dx = 0;
+            int dz = 0;
 
-            if (Input.GetKey(KeyCode.W))
-            {
-                targetCell.z += 1;
-                moved = true;
-            }
-            if (Input.GetKey(KeyCode.S))
-            {
-                targetCell.z -= 1;
-                moved = true;
-            }
-            if (Input.GetKey(KeyCode.A))
-            {
-                targetCell.x -= 1;
-                moved = true;
-            }
-            if (Input.GetKey(KeyCode.D))
-            {
-                targetCell.x += 1;
-                moved = true;
-            }
+            if (Input.GetKey(KeyCode.W)) dz += 1;
+            if (Input.GetKey(KeyCode.S)) dz -= 1;
+            if (Input.GetKey(KeyCode.A)) dx -= 1;
+            if (Input.GetKey(KeyCode.D)) dx += 1;
 
-            if (moved && targetCell != PossessedPawn.Position)
+            if (dx != 0 || dz != 0)
             {
-                // Only issue a new job if the cell is walkable and we aren't already going there
-                if (targetCell.Walkable(map))
+                // Calculate a target cell further away in the chosen direction to smooth pathing
+                IntVec3 targetCell = PossessedPawn.Position;
+                int distance = 10;
+
+                // Find furthest walkable cell in that direction
+                for (int i = 1; i <= distance; i++)
+                {
+                    IntVec3 nextCell = PossessedPawn.Position + new IntVec3(dx * i, 0, dz * i);
+                    if (nextCell.InBounds(map) && nextCell.Walkable(map))
+                    {
+                        targetCell = nextCell;
+                    }
+                    else
+                    {
+                        break;
+                    }
+                }
+
+                if (targetCell != PossessedPawn.Position)
                 {
                     Job currentJob = PossessedPawn.CurJob;
+                    // Only start a new job if we aren't already going to this distant target
                     if (currentJob == null || currentJob.def != JobDefOf.Goto || currentJob.targetA.Cell != targetCell)
                     {
                         Job gotoJob = JobMaker.MakeJob(JobDefOf.Goto, targetCell);
-                        // Using LocomotionUrgency.Jog or Sprint for better responsiveness
-                        gotoJob.locomotionUrgency = LocomotionUrgency.Jog;
+                        gotoJob.locomotionUrgency = LocomotionUrgency.Sprint; // Max speed for player control
                         PossessedPawn.jobs.StartJob(gotoJob, JobCondition.InterruptForced, null, true, true, null, null, false, false);
                     }
                 }
             }
-        }
-
-        private void CenterCamera()
-        {
-            Find.CameraDriver.JumpToCurrentMapLoc(PossessedPawn.DrawPos);
+            else
+            {
+                // If no keys pressed, ensure the pawn stops moving and doesn't auto-wander
+                if (PossessedPawn.CurJob != null && PossessedPawn.CurJob.def == JobDefOf.Goto)
+                {
+                    PossessedPawn.jobs.EndCurrentJob(JobCondition.InterruptForced);
+                }
+            }
         }
     }
 }
