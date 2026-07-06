@@ -1,0 +1,8 @@
+# Build artifacts
+Source/obj/
+Source/bin/
+
+# IDE specific files
+.vs/
+.idea/
+*.user
